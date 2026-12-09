@@ -151,7 +151,7 @@
          integer, intent(in) :: binary_id
          integer, intent(out) :: ierr
          real(dp) :: osep, q, M, rA1, rA2, m1dot_rlo, m2dot_rlo, gamma_fast, gamma_iso, ang_mom_j
-         real(dp) :: jdot, xfer_frac_rlo, mdot_0
+         real(dp) :: jdot, xfer_frac_rlo, mdot_0, acc_net_retention
          real(dp) :: m1dot_wind, m2dot_wind, xfer_frac_wind
 
          real(dp) :: jdot_wind_donor, jdot_wind_accretor, jdot_RLOF_donor, jdot_RLOF_accretor
@@ -201,18 +201,18 @@
          cos_theta_P = -1d0
          
          ! Calculate MT efficiency
-		 ! For rotationally limited accretion, xfer_fraction does not capture the mass transfer efficiency
-         ! so we manually calculate it instead using the following, else xfer_fraction is given by L_Edd.
-         if (abs(b% mtransfer_rate/(Msun/secyer)) .ge. 1.0d-25  .and.  b% point_mass_i == 0) then 
-		     ! For two stars,  (prone to numerical noise)
-             xfer_frac_rlo = (b% m(b% a_i) - b% m_old(b% a_i)) / abs(b% mtransfer_rate * b% time_step * secyer)
-             ! negative means a net mass loss from the accretor -> if in active RLO, gamma shold be zero
-             xfer_frac_rlo = min( max(0.0d0, xfer_frac_rlo), 1.0d0) ! bounded in [0,1]
-		 else
-		     xfer_frac_rlo = b% xfer_fraction
+         ! Sepinsky+2009 gamma = fraction of the RLOF stream that reaches the accretor (see sepinsky_gamma).
+         xfer_frac_rlo = sepinsky_gamma(b)
+
+         ! Diagnostic only (NOT used in the orbit equations): fraction of the transferred mass the
+         ! accretor actually kept this step, net of its own (incl. rotationally boosted) wind.
+         ! The shed mass is accounted for in jdot_wind_accretor as an isotropic (Jeans-mode) wind.
+         if (abs(b% mtransfer_rate/(Msun/secyer)) .ge. 1.0d-25  .and.  b% point_mass_i == 0) then
+             acc_net_retention = (b% m(b% a_i) - b% m_old(b% a_i)) / abs(b% mtransfer_rate * b% time_step * secyer)
+         else
+             acc_net_retention = b% xfer_fraction
          end if
-		 !write(*,*) "MT_gamma: ",  xfer_frac_rlo, b% time_step, b% m_old(b% a_i) - b% m(b% a_i)
-         
+
          gamma_iso = q  ! isotropic re-emission, lost from accretor
          ang_mom_j = b% angular_momentum_j
          m1dot_rlo = b% mtransfer_rate
@@ -272,6 +272,7 @@
          b% s1% xtra13 = abs(mdot_0)/(Msun/secyer)
          b% s1% xtra14 = (b% eccentricity * rA1 / osep)
          b% s1% xtra15 = (xfer_frac_rlo * q * b% eccentricity * rA2 / osep) * cos_theta_P
+         b% s1% xtra16 = acc_net_retention
       end subroutine jdot_ml_Sepinsky
 
       subroutine edot_Sepinsky(binary_id, ierr)
@@ -304,17 +305,8 @@
          gamma_iso = q  ! isotropic re-emission, lost from accretor
 		          
          ! Calculate MT efficiency
-         ! For rotationally limited accretion, xfer_fraction does not capture the mass transfer efficiency
-         ! so we manually calculate it instead using the following, else xfer_fraction is given by L_Edd.
-         if (abs(b% mtransfer_rate/(Msun/secyer)) .ge. 1.0d-25  .and.  b% point_mass_i == 0) then 
-		     ! For two stars,  (prone to numerical noise)
-             xfer_frac_rlo = (b% m(b% a_i) - b% m_old(b% a_i)) / abs(b% mtransfer_rate * b% time_step * secyer)
-             ! negative means a net mass loss from the accretor -> if in active RLO, gamma shold be zero
-             xfer_frac_rlo = min( max(0.0d0, xfer_frac_rlo), 1.0d0) ! bounded in [0,1]
-		 else
-		     xfer_frac_rlo = b% xfer_fraction
-         end if
-		 !write(*,*) "MT_gamma: ",  xfer_frac_rlo, b% time_step, b% m_old(b% a_i) - b% m(b% a_i)
+         ! Sepinsky+2009 gamma = fraction of the RLOF stream that reaches the accretor (see sepinsky_gamma).
+         xfer_frac_rlo = sepinsky_gamma(b)
  
          m1dot_rlo = b% mtransfer_rate
          m2dot_rlo = - xfer_frac_rlo * m1dot_rlo
@@ -329,6 +321,19 @@
 								  
          b% extra_edot = edot_rlo
       end subroutine edot_Sepinsky
+
+      real(dp) function sepinsky_gamma(b)
+         ! gamma of Sepinsky+2009 (Eqs. 18-19): fraction of the mass transferred at periastron that
+         ! reaches the accretor. This is MESA's xfer_fraction in every case:
+         !   - point-mass accretor: Eddington-limited (limit_retention_by_mdot_edd)
+         !   - two stars: 1 - alpha - beta - delta (=1 for conservative inlists)
+         ! Mass that reaches a stellar accretor and is later shed by its (rotationally boosted) wind is
+         ! NOT counted here: it leaves over many orbits as an isotropic Jeans-mode wind, carried by
+         ! jdot_wind_accretor (accretor specific AM, no edot). Counting it here as well would charge
+         ! its angular momentum twice and treat it as lost impulsively at periastron.
+         type (binary_info), pointer :: b
+         sepinsky_gamma = min(max(b% xfer_fraction, 0d0), 1d0)
+      end function sepinsky_gamma
 
       subroutine my_tsync(id, sync_type, Ftid, qratio, m, r_phot, osep, t_sync, ierr)
          integer, intent(in) :: id
@@ -1410,7 +1415,7 @@
       integer function how_many_extra_binary_history_columns(binary_id)
          use binary_def, only: binary_info
          integer, intent(in) :: binary_id
-         how_many_extra_binary_history_columns = 19
+         how_many_extra_binary_history_columns = 20
       end function how_many_extra_binary_history_columns
 
       subroutine data_for_extra_binary_history_columns(binary_id, n, names, vals, ierr)
@@ -1479,6 +1484,7 @@
 		 names(17) = 'mdot_0'
 		 names(18) = 'jdot_rA1_term'
 		 names(19) = 'jdot_rA2_term'
+         names(20) = 'acc_net_retention'
 
          vals(7) = b% s1% xtra3
          vals(8) = b% s1% xtra4
@@ -1493,6 +1499,7 @@
          vals(17) = b% s1% xtra13
          vals(18) = b% s1% xtra14
          vals(19) = b% s1% xtra15
+         vals(20) = b% s1% xtra16
 
       end subroutine data_for_extra_binary_history_columns
 
