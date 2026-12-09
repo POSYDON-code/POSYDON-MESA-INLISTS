@@ -93,6 +93,8 @@
              b% edot_tidal = edot_tidal_Hut_posydon(b, b% s1, .true.)
           else if (b% circ_type_1 == "Hut_rad") then
              b% edot_tidal = edot_tidal_Hut_posydon(b, b% s1, .false.)
+          else if (b% circ_type_1 == "structure_dependent") then
+             b% edot_tidal = edot_tidal_Hut_structure_dependent(b, b% s1)
           else
              write(*,*) "Unrecognized circ_type_1", b% circ_type_1
           end if
@@ -102,6 +104,8 @@
              b% edot_tidal = b% edot_tidal + edot_tidal_Hut_posydon(b, b% s2, .true.)
           else if (b% circ_type_2 == "Hut_rad") then
              b% edot_tidal = b% edot_tidal + edot_tidal_Hut_posydon(b, b% s2, .false.)
+          else if (b% circ_type_2 == "structure_dependent") then
+             b% edot_tidal = b% edot_tidal + edot_tidal_Hut_structure_dependent(b, b% s2)
           else
              write(*,*) "Unrecognized circ_type_2", b% circ_type_2
           end if
@@ -145,6 +149,24 @@
            11d0/18d0 * omega_s / omega_sync * f4(b% eccentricity) * &
            pow_cr(1-b% eccentricity**2,1.5d0))
     end function edot_tidal_Hut_posydon
+
+    real(dp) function edot_tidal_Hut_structure_dependent(b, s) result(edot_tidal)
+       ! POSYDON structure-dependent tides for edot: evaluate Hut's edot with the convective
+       ! and the radiative (k/T) and keep the stronger, as my_tsync does for spin sync
+       ! (sync_type = "structure_dependent") and as the POSYDON detached step does
+       ! (Fragos et al. 2023, Sec. on detached evolution: maximum of the two k/T).
+       ! The two calls differ only in (k/T), so the larger |edot| is the larger (k/T).
+       type (binary_info), pointer :: b
+       type (star_info), pointer :: s
+       real(dp) :: edot_conv, edot_rad
+       edot_conv = edot_tidal_Hut_posydon(b, s, .true.)
+       edot_rad = edot_tidal_Hut_posydon(b, s, .false.)
+       if (abs(edot_rad) > abs(edot_conv)) then
+          edot_tidal = edot_rad
+       else
+          edot_tidal = edot_conv
+       end if
+    end function edot_tidal_Hut_structure_dependent
 
       subroutine jdot_ml_Sepinsky(binary_id, ierr)
          use const_def, only: dp
