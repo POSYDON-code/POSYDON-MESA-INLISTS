@@ -74,5 +74,12 @@
    sync_type_1 = "structure_dependent"
    sync_type_2 = "structure_dependent"
 
+   ! Tidal circularization (Hut weak-friction edot) uses the same k/T as spin sync:
+   ! "structure_dependent" takes the max of the convective and radiative k/T
+   ! (implemented in run_binary_extras.f, edot_tidal_Hut_structure_dependent).
+   ! MESA default is "Hut_conv" (convective k/T only).
+   circ_type_1 = "structure_dependent"
+   circ_type_2 = "structure_dependent"
+
 
 / ! end of binary_controls namelist
