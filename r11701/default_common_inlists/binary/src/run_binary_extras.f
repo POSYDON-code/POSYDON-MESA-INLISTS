@@ -80,6 +80,7 @@
           b% other_mdot_edd => my_mdot_edd
 	      b% other_rlo_mdot => my_rlo_mdot
 		  b% other_jdot_ml => my_jdot_ml
+		  b% other_accreted_material_j => my_accreted_material_j
       end subroutine extras_binary_controls
 	  
 	  subroutine unload_fL2_table()
@@ -1421,7 +1422,7 @@
       subroutine my_jdot_ml(binary_id, ierr)
          integer, intent(in) :: binary_id
          integer, intent(out) :: ierr
-         real(dp) :: q_now, xl2, mdot_edd, trap_rad
+         real(dp) :: q_now, xl2, mdot_edd, trap_rad, r_disk
          type (binary_info), pointer :: b
          ierr = 0
          call binary_ptr(binary_id, b, ierr)
@@ -1448,13 +1449,22 @@
 		 if (b% point_mass_i /= 0 .and. b% a_i == b% point_mass_i) then
 		     mdot_edd = 4d0*pi*b% s_donor% cgrav(1)*b% m(b% a_i) &
                   /(clight*0.2d0*(1d0+b% s_donor% surface_h1))
-			 trap_rad = 0.5_dp*abs(b% mtransfer_rate) *(1-b% mass_transfer_delta) * acc_radius(b, b% m(2)) / mdot_edd
+			 trap_rad = 0.5_dp*abs(b% mtransfer_rate) *(1-b% mass_transfer_delta) * acc_radius(b, b% m(b% a_i)) / mdot_edd
 			 b% jdot_ml = b% jdot_ml + b% mdot_system_transfer(b% a_i)*&
                  0.5d0 * sqrt(standard_cgrav * b% m(b% a_i) * trap_rad)
+		 else
+		     if (b% r(b% a_i) > 0.75d0*b% rl(b% a_i)) then
+                 r_disk = b% rl(b% a_i)
+             else
+                 r_disk = 0.75d0*b% rl(b% a_i)
+             end if
+			 b% jdot_ml = b% jdot_ml + b% mdot_system_transfer(b% a_i) &
+                         *sqrt(b% s_accretor% cgrav(1) * b% m(b% a_i) *r_disk)
 		 end if
          !mass lost from L2
 		 b% jdot_ml = b% jdot_ml + b% mdot_system_cct *&
-                 (((xl2-b% m(b% a_i)/(b% m(b% a_i)+b% m(b% d_i)))*b% separation)**2*2*pi/b% period)
+                 (((xl2-b% m(b% a_i)/(b% m(b% a_i)+b% m(b% d_i)))*b% separation)**2*2*pi/b% period *&
+             sqrt(1 - b% eccentricity**2)) 
 		 !write(*,*) 'ml', b% mass_transfer_delta
                  
       end subroutine my_jdot_ml
