@@ -1615,13 +1615,8 @@
          ! check trapping radius only for runs with a compact object
          if (b% point_mass_i == 2) then
            call my_mdot_edd(binary_id,mdot_edd,ierr)
-           q_now = b% m(b% a_i)/b% m(b% d_i)
-           m_now=  b% m(b% a_i)/Msun
-           logMdot_now = log10_cr(abs(b% mtransfer_rate)/(Msun/secyer))
-           a_now = log10_cr(b% separation/Rsun)
-           call get_fL2_value(q_now, m_now, logMdot_now, a_now, fL2_now, ierr, clamp_to_bounds=.true.)
-           ! Begelman 1997 and King & Begelman 1999 eq. 1: accretor is star 2
-           trap_rad = 0.5_dp*abs(b% mtransfer_rate) *(1-fL2_now) * acc_radius(b, b% m(2)) / mdot_edd
+           trap_rad = 0.5_dp*abs(b% mtransfer_rate)*(1d0 - b% mass_transfer_delta) &
+                      *acc_radius(b, b% m(2))/mdot_edd
 
            !check if mass transfer rate reached maximun, assume unstable regime if it happens
             if (trap_rad >= b% rl(2)) then                                     !stop when trapping radius larger than rl(2)
