@@ -1372,6 +1372,7 @@
 		 integer :: wanted_table
 		 integer, save :: table = 0
 		 real(dp) :: fL2_now,q_now,m_now,logMdot_now,a_now,xl1,mu,r_circ
+		 real(dp) :: qratio, min_r, w, f, r_in, r_out, beta_am
 
          extras_binary_start_step = keep_going
          call binary_ptr(binary_id, b, ierr)
@@ -1416,7 +1417,31 @@
 		   call get_fL2_value(q_now, m_now, logMdot_now, a_now, fL2_now, ierr, clamp_to_bounds=.true.)
 		 end if
 		 b% mass_transfer_delta = fL2_now
-      
+
+		 qratio = b% m(b% a_i) / b% m(b% d_i)
+         qratio = min(max(qratio,0.0667d0),15d0)
+         min_r = 0.0425d0*b% separation*pow_cr(qratio+qratio*qratio,0.25d0)
+		 
+		 if (b% point_mass_i /= 0 .and. b% a_i == b% point_mass_i) then
+             b% mass_transfer_beta = 0d0
+         else
+		     w = b% s_accretor% omega_avg_surf/b% s_accretor% omega_crit_avg_surf
+			 f  = 2d0/(1d0 + exp_cr(10d0 * (w - 0.9d0))) - 1d0
+			 if (b% r(b% a_i) < min_r) then
+               r_in = b% r(b% a_i)         
+             else
+               r_in = 1.7d0*min_r          
+             end if
+			 if (b% r(b% a_i) < 0.75d0*b% rl(b% a_i)) then
+               r_out = 0.75d0*b% rl(b% a_i)
+             else
+               r_out = b% rl(b% a_i)
+             end if
+		     beta_am = (1d0 - f)/(2d0*sqrt(r_out/r_in) - f)
+             b% mass_transfer_beta = beta_am*(1d0 - b% mass_transfer_delta)
+		    !write(*,*) 'm2', b% r(b% a_i), min_r, b% rl(b% a_i),b% s_accretor% omega_avg_surf/b% s_accretor% omega_crit_avg_surf,&
+			          !b% mass_transfer_beta
+         end if
       end function  extras_binary_start_step
 
       subroutine my_jdot_ml(binary_id, ierr)
@@ -1468,6 +1493,40 @@
 		 !write(*,*) 'ml', b% mass_transfer_delta
                  
       end subroutine my_jdot_ml
+
+	  subroutine my_accreted_material_j(binary_id, ierr)
+         use const_def, only: dp
+         integer, intent(in) :: binary_id
+         integer, intent(out) :: ierr
+         real(dp) :: qratio, min_r, w, f
+         type (binary_info), pointer :: b
+         ierr = 0
+         call binary_ptr(binary_id, b, ierr)
+         if (ierr /= 0) then
+            write(*,*) 'failed in binary_ptr'
+            return
+         end if
+         qratio = b% m(b% a_i) / b% m(b% d_i)
+         qratio = min(max(qratio,0.0667d0),15d0)
+         min_r = 0.0425d0*b% separation*pow_cr(qratio+qratio*qratio, 0.25d0)
+         w = b% s_accretor% omega_avg_surf/b% s_accretor% omega_crit_avg_surf
+         f = 2d0/(1d0 + exp_cr(10d0*(w - 0.9d0))) - 1d0
+		 if (b% r(b% a_i) < min_r) then
+			b% accretion_mode = 2
+			b% s_accretor% accreted_material_j = f*sqrt(b% s_accretor% cgrav(1)*b% m(b% a_i)*b% r(b% a_i))
+		    !write(*,*) 'j1', b% r(b% a_i), b% r(b% a_i)-min_r, b% s_accretor% omega_avg_surf/b% s_accretor% omega_crit_avg_surf,&
+				 !b% s_accretor% accreted_material_j
+		 else
+			b% accretion_mode = 1
+			b% s_accretor% accreted_material_j = f*sqrt(b% s_accretor% cgrav(1)*b% m(b% a_i)*1.7d0*min_r)
+		    !write(*,*) 'j2', b% r(b% a_i), b% r(b% a_i)-min_r, b% s_accretor% omega_avg_surf/b% s_accretor% omega_crit_avg_surf,&
+				 !b% s_accretor% accreted_material_j
+		 end if
+
+         b% acc_am_div_kep_am = b% s_accretor% accreted_material_j / &
+             sqrt(b% s_accretor% cgrav(1) * b% m(b% a_i) * b% r(b% a_i))
+
+      end subroutine my_accreted_material_j
 
       !Return either rety,backup,keep_going or terminate
       integer function extras_binary_check_model(binary_id)
