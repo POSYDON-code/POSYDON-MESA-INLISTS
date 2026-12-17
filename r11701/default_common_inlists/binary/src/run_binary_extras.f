@@ -1870,7 +1870,7 @@
                if (ierr /= 0) return ! failure
             end if
          end if
-	 end if
+
 
       end function extras_binary_finish_step
 
