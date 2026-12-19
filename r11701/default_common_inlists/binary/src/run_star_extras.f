@@ -119,6 +119,55 @@ contains
 
   end function extras_startup
 
+  subroutine my_eval_fp_ft( &
+         id, nz, xm, r, rho, aw, ft, fp, r_polar, r_equatorial, report_ierr, ierr)
+         use num_lib
+         integer, intent(in) :: id
+         integer, intent(in) :: nz
+         real(dp), intent(in) :: aw(:), r(:), rho(:), xm(:) ! (nz); aw = omega [rad/s], unused
+         real(dp), intent(inout) :: ft(:), fp(:), r_polar(:), r_equatorial(:) ! (nz)
+         logical, intent(in) :: report_ierr
+         integer, intent(out) :: ierr
+
+         type (star_info), pointer :: s
+         integer :: j
+         real(dp) :: w, wf, w2, w4, w6, inv_A_omega, lg_one_sub_w4
+
+         ! fp and ft are evaluated at min(w, w_sat); fp(w_sat) = 0.8.
+         ! i_rot, r_eq, r_pol keep MESA's geometry (w capped only by w_div_wcrit_max).
+         real(dp), parameter :: w_sat = 0.505d0
+
+         ierr = 0
+         call star_ptr(id, s, ierr)
+         if (ierr /= 0) return
+
+!$OMP PARALLEL DO PRIVATE(j, w, wf, w2, w4, w6, inv_A_omega, lg_one_sub_w4) SCHEDULE(guided)
+         do j = 1, nz
+            w = s% w_div_w_crit_roche(j)   ! already <= w_div_wcrit_max
+
+            ! --- fp, ft: rotational corrections saturate at w_sat ---
+            wf = min(w, w_sat)
+            w2 = wf*wf
+            w4 = w2*w2
+            w6 = w4*w2
+            lg_one_sub_w4 = log_cr(1d0 - w4)
+            inv_A_omega = 1d0/(1d0 - 0.1076d0*w4 - 0.2336d0*w6 - 0.5583d0*lg_one_sub_w4)
+            fp(j) = inv_A_omega*(1d0 - two_thirds*w2 - 0.06837d0*w4 - 0.2495d0*w6)
+            ft(j) = inv_A_omega*(1d0 + 0.2185d0*w4 - 0.1109d0*w6)
+
+            ! --- r_eq, r_pol: same as MESA (enter omega_crit and surface w/w_crit) ---
+            w2 = w*w
+            w4 = w2*w2
+            w6 = w4*w2
+            r_equatorial(j) = r(j)*(1d0 + w2/6d0 - 0.0002507d0*w4 + 0.06075d0*w6)
+            r_polar(j)      = r_equatorial(j)/(1d0 + 0.5d0*w2)
+            r_equatorial(j) = max(r_equatorial(j), r(j))
+            r_polar(j)      = min(r_polar(j), r(j))
+         end do
+!$OMP END PARALLEL DO
+
+  end subroutine my_eval_fp_ft
+
   function f_ov_fcn_of_mass(m) result(f_ov)
     real(dp), intent(in) :: m
     real(dp) :: f_ov, frac
