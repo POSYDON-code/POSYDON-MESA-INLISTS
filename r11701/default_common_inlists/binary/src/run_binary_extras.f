@@ -32,6 +32,7 @@
       use utils_lib
 
       implicit none
+	  integer, save :: contact_steps = 0
 	  logical :: fL2_loaded = .false.
       integer :: nq = 0
       integer :: nm = 0
@@ -1589,13 +1590,28 @@
 
          if (b% point_mass_i == 0) then
             ! Check for simultaneous RLOF from both stars after TAMS of one star
-            if (b% s2% center_h1 < 1.0d-6 .or. b% s1% center_h1 < 1.0d-6) then
-                if (b% rl_relative_gap(1) > 0.0_dp .and. b% rl_relative_gap(2) > 0.0_dp) then
-                  extras_binary_finish_step = terminate
-                  write(*,'(g0)') "termination code: Both stars fill their Roche Lobe and at least one of them is off MS"
-                end if
-            end if
-         end if
+            if ((b% s2% center_h1 < 1.0d-6 .or. &
+                   b% s1% center_h1 < 1.0d-6) .and. &
+                   b% rl_relative_gap(1) > 0.0_dp .and. &
+                   b% rl_relative_gap(2) > 0.0_dp) then
+ 
+                contact_steps = contact_steps + 1
+ 
+              else
+                contact_steps = 0
+          end if
+ 
+          if (contact_steps >= 3) then
+             extras_binary_finish_step = terminate
+             write(*,'(a)') &
+             "termination code: Both stars overflow for 3 consecutive steps" // &
+               " and at least one is off MS"
+		  end if
+
+       else
+         contact_steps = 0
+       end if
+
 
 
          !remove gradL_composition term after MS, it can cause the convective helium core to recede
