@@ -32,7 +32,7 @@
       use utils_lib
 
       implicit none
-	  integer, save :: contact_steps = 0
+	  integer, save :: contact_steps = 0, trap_steps = 0, caseA_steps = 0, l2_steps = 0
 	  logical :: fL2_loaded = .false.
       integer :: nq = 0
       integer :: nm = 0
@@ -1581,6 +1581,8 @@
             rl23,rl2_1,trap_rad, mdot_edd
          logical :: is_ne_biggest
          real(dp) :: gamma1_integral, integral_norm, Pdm_over_rho
+		 logical :: l2_now
+         character(len=256) :: l2_msg
 
          extras_binary_finish_step = keep_going
 
@@ -1638,6 +1640,11 @@
            !check if mass transfer rate reached maximun, assume unstable regime if it happens
             if (trap_rad >= b% rl(2)) then                                     !stop when trapping radius larger than rl(2)
             !if (abs(b% mtransfer_rate/(Msun/secyer)) >= 1d-1) then            !stop when larger than 0.1 Msun/yr
+			  trap_steps = trap_steps + 1
+			else
+              trap_steps = 0
+            end if
+			if (trap_steps >= 3) then
               extras_binary_finish_step = terminate
               write(*,'(g0)') "termination code: Reached maximum mass transfer rate: Exceeded photon trapping radius"
             end if
@@ -1702,12 +1709,19 @@
                  star_id = 1
                end if
                if (b% rl_relative_gap(star_id) > 0.29858997d0*atan_cr(1.83530121d0*pow_cr(q,0.39661426d0))) then
+			     caseA_steps = caseA_steps + 1
+			   else
+                 caseA_steps = 0
+               end if
+			   if (caseA_steps >= 3) then
                  write(*,'(g0)') "termination code: Terminate due to L2 overflow during case A"
                  extras_binary_finish_step = terminate
                end if
             end if
          end if
 
+		 l2_now = .false.
+         l2_msg = ''
          if (b% point_mass_i /= 1) then !Check for L2 overflow for primary when not in MS
           if (b% s1% center_h1 < 1.0d-6) then ! Misra et al. 2020 L2 overflow check starts only after TAMS of one of the two stars. Before we use Marchant et al. 2016 L2 overflow check implemented already in MESA
              i_don = 1
@@ -1718,14 +1732,14 @@
                   d_l2 = b% rl(i_don) * (3.334_dp * pow_cr(q, 0.514_dp) * exp_cr(-0.052_dp*q) + 1.308_dp)
                   !Condition to stop when star overflows L2
                   if (b% r(i_don) .ge. (r_l2)) then
-                     extras_binary_finish_step = terminate
-                     write(*,'(g0)') 'termination code: overflow from L2 (R_L2) surface for q(=Macc/Mdon)<1, donor is star 1'
-                     return
+                    if (.not. l2_now) l2_msg = &
+					    'termination code: overflow from L2 (R_L2) surface for q(=Macc/Mdon)<1, donor is star 1'
+                    l2_now = .true.
                   end if
                   if (b% r(i_don) .ge. (d_l2)) then
-                     extras_binary_finish_step = terminate
-                     write(*,'(g0)') 'termination code: overflow from L2 (D_L2) distance for q(=Macc/Mdon)<1, donor is star 1'
-                     return
+                     if (.not. l2_now) l2_msg = &
+					     'termination code: overflow from L2 (D_L2) distance for q(=Macc/Mdon)<1, donor is star 1'
+					 l2_now = .true.
                   end if
 
                else             !mdonor<maccretor  Condition to stop when mass loss from L2 (previously it was L3) q>1
@@ -1733,14 +1747,14 @@
                   r_l2 = b% rl(i_don) * (0.29066811_dp * pow_cr(q, 0.82788069_dp) * exp_cr(-0.01572339_dp*q) + 1.36176161_dp)
                   d_l2 = b% rl(i_don) * (-0.04029713_dp * pow_cr(q, 0.862143_dp) * exp_cr(-0.04049814_dp*q) + 1.88325644_dp)
                   if (b% r(i_don) .ge. (r_l2)) then
-                     extras_binary_finish_step = terminate
-                     write(*,'(g0)') 'termination code: overflow from L2 (R_L2) surface for q(=Macc/Mdon)>1, donor is star 1'
-                     return
+                     if (.not. l2_now) l2_msg = &
+					     'termination code: overflow from L2 (R_L2) surface for q(=Macc/Mdon)>1, donor is star 1'
+                     l2_now = .true.
                   end if
                   if (b% r(i_don) .ge. (d_l2)) then
-                     extras_binary_finish_step = terminate
-                     write(*,'(g0)') 'termination code: overflow from L2 (D_L2) distance for q(=Macc/Mdon)>1, donor is star 1'
-                     return
+                     if (.not. l2_now) l2_msg = &
+					     'termination code: overflow from L2 (D_L2) distance for q(=Macc/Mdon)>1, donor is star 1'
+                     l2_now = .true.
                   end if
                end if
           end if
@@ -1756,14 +1770,14 @@
                   d_l2 = b% rl(i_don) * (3.334_dp * pow_cr(q,  0.514_dp) * exp_cr(-0.052_dp * q) + 1.308_dp)
                   !Condition to stop when star overflows L2
                   if (b% r(i_don) .ge. (r_l2)) then
-                     extras_binary_finish_step = terminate
-                     write(*,'(g0)') 'termination code: overflow from L2 (R_L2) surface for q(=Macc/Mdon)<1, donor is star 2'
-                     return
+                     if (.not. l2_now) l2_msg = &
+					     'termination code: overflow from L2 (R_L2) surface for q(=Macc/Mdon)<1, donor is star 2'
+                     l2_now = .true.
                   end if
                   if (b% r(i_don) .ge. (d_l2)) then
-                     extras_binary_finish_step = terminate
-                     write(*,'(g0)') 'termination code: overflow from L2 (D_L2) distance for q(=Macc/Mdon)<1, donor is star 2'
-                     return
+                     if (.not. l2_now) l2_msg = &
+					     'termination code: overflow from L2 (D_L2) distance for q(=Macc/Mdon)<1, donor is star 2'
+                     l2_now = .true.
                   end if
 
                else             !mdonor<maccretor  Condition to stop when mass loss from L2 (previously it was L3) q>1
@@ -1771,19 +1785,28 @@
                   r_l2 = b% rl(i_don) * (0.29066811_dp * pow_cr(q, 0.82788069_dp) * exp_cr(-0.01572339_dp*q) + 1.36176161_dp)
                   d_l2 = b% rl(i_don) * (-0.04029713_dp * pow_cr(q, 0.862143_dp) * exp_cr(-0.04049814_dp*q) + 1.88325644_dp)
                   if (b% r(i_don) .ge. (r_l2)) then
-                     extras_binary_finish_step = terminate
-                     write(*,'(g0)') 'termination code: overflow from L2 (R_L2) surface for q(=Macc/Mdon)>1, donor is star 2'
-                     return
+                     if (.not. l2_now) l2_msg = &
+					     'termination code: overflow from L2 (R_L2) surface for q(=Macc/Mdon)>1, donor is star 2'
+                     l2_now = .true.
                   end if
                   if (b% r(i_don) .ge. (d_l2)) then
-                     extras_binary_finish_step = terminate
-                     write(*,'(g0)') 'termination code: overflow from L2 (D_L2) distance for q(=Macc/Mdon)>1, donor is star 2'
-                     return
+                     if (.not. l2_now) l2_msg = &
+					     'termination code: overflow from L2 (D_L2) distance for q(=Macc/Mdon)>1, donor is star 2'
+                     l2_now = .true.
                   end if
                end if
           end if
        end if
-
+       if (l2_now) then
+           l2_steps = l2_steps + 1
+       else
+           l2_steps = 0
+       end if
+       if (l2_steps >= 3) then
+           extras_binary_finish_step = terminate
+           write(*,'(a)') trim(l2_msg)
+           return
+       end if
          
          ! check for termination due to pair-instability in primary
          if (b% point_mass_i /= 1) then
