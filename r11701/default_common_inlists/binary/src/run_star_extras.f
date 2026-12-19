@@ -52,6 +52,7 @@ contains
     !s% other_mlt => my_other_mlt
     s% other_am_mixing => TSF
     s% other_wind => other_set_mdot
+    s% other_eval_fp_ft => my_eval_fp_ft
 
     s% extras_startup => extras_startup
     s% extras_check_model => extras_check_model
