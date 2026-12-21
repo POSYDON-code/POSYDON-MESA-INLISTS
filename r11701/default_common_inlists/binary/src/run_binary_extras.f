@@ -33,18 +33,6 @@
 
       implicit none
 	  integer, save :: contact_steps = 0, trap_steps = 0, caseA_steps = 0, l2_steps = 0
-	  logical :: fL2_loaded = .false.
-      integer :: nq = 0
-      integer :: nm = 0
-      integer :: nx = 0
-      integer :: na = 0
-
-      real(dp), allocatable :: q_grid(:)
-      real(dp), allocatable :: m_grid(:)
-      real(dp), allocatable :: x_grid(:)   ! x = log10(Mdot)
-      real(dp), allocatable :: a_grid(:)
-      real(dp), allocatable :: fL2(:,:,:,:) ! (nq, nm, nx, na)
-
 
       contains
 
@@ -83,197 +71,6 @@
 		  b% other_jdot_ml => my_jdot_ml
 		  b% other_accreted_material_j => my_accreted_material_j
       end subroutine extras_binary_controls
-	  
-	  subroutine unload_fL2_table()
-	      if (allocated(q_grid)) deallocate(q_grid)
-	      if (allocated(m_grid)) deallocate(m_grid)
-	      if (allocated(x_grid)) deallocate(x_grid)
-	      if (allocated(a_grid)) deallocate(a_grid)
-	      if (allocated(fL2))    deallocate(fL2)
-	
-	      nq = 0
-	      nm = 0
-	      nx = 0
-	      na = 0
-	      fL2_loaded = .false.
-      end subroutine unload_fL2_table
-      subroutine load_fL2_table(filename, ierr)
-	      character(len=*), intent(in) :: filename
-	      integer, intent(out) :: ierr
-	      integer :: iu, iq, im, ix
-	      ierr = 0
-	      call unload_fL2_table()
-	
-	      open(newunit=iu, file=filename, status='old', &
-	           action='read', iostat=ierr)
-	      if (ierr /= 0) then
-		     ierr = 101
-			 return
-		  end if
-	
-	      read(iu, *, iostat=ierr) nq, nm, nx, na
-	      if (ierr /= 0) go to 900
-	
-	      if (min(nq, nm, nx, na) < 2) then
-	         ierr = 104
-	         go to 900
-	      end if
-	
-	      allocate(q_grid(nq), m_grid(nm), x_grid(nx), a_grid(na), &
-	               fL2(nq, nm, nx, na), stat=ierr)
-	      if (ierr /= 0) go to 900
-	
-	      read(iu, *, iostat=ierr) q_grid
-	      if (ierr /= 0) go to 900
-	      read(iu, *, iostat=ierr) m_grid
-	      if (ierr /= 0) go to 900
-	      read(iu, *, iostat=ierr) x_grid
-	      if (ierr /= 0) go to 900
-	      read(iu, *, iostat=ierr) a_grid
-	      if (ierr /= 0) go to 900
-	
-	      do iq = 1, nq
-	         do im = 1, nm
-	            do ix = 1, nx
-	               read(iu, *, iostat=ierr) fL2(iq, im, ix, :)
-	               if (ierr /= 0) go to 900
-	            end do
-	         end do
-	      end do
-	
-	      if (.not. (strictly_increasing(q_grid) .and. &
-	                 strictly_increasing(m_grid) .and. &
-	                 strictly_increasing(x_grid) .and. &
-	                 strictly_increasing(a_grid))) then
-	         ierr = 115
-	         go to 900
-	      end if
-	
-	      close(iu)
-	      fL2_loaded = .true.
-	      return
-	
-	   ! Common cleanup for any failure after opening the file.
-	  900 continue
-	      close(iu)
-	      call unload_fL2_table()
-	
-	  end subroutine load_fL2_table
-	  subroutine get_fL2_value(qv, mv, xv, av, val, ierr, clamp_to_bounds)
-	      real(dp), intent(in) :: qv, mv, xv, av
-	      real(dp), intent(out) :: val
-	      integer, intent(out) :: ierr
-	      logical, intent(in), optional :: clamp_to_bounds
-	
-	      integer :: iq0, im0, ix0, ia0
-          integer :: dq, dm, dx, da
-   		  real(dp) :: tq, tm, tx, ta
-   		  real(dp) :: wq(0:1), wm(0:1), wx(0:1), wa(0:1)
-  		  real(dp) :: qq, mm, xx, aa
-   		  logical :: do_clamp
-	
-	      ierr = 0
-	      val = 0.0_dp
-	
-	      if (.not. fL2_loaded) then
-	         ierr = 201
-	         return
-	      end if
-	
-	      do_clamp = .false.
-	      if (present(clamp_to_bounds)) do_clamp = clamp_to_bounds
-	
-	      qq = qv
-	      mm = mv
-	      xx = xv
-	      aa = av
-	
-	      if (do_clamp) then
-	         qq = min(max(qq, q_grid(1)), q_grid(nq))
-	         mm = min(max(mm, m_grid(1)), m_grid(nm))
-	         xx = min(max(xx, x_grid(1)), x_grid(nx))
-	         aa = min(max(aa, a_grid(1)), a_grid(na))
-	      end if
-		  
-	      call find_cell(q_grid, nq, qq, iq0, tq, ierr)
-          if (ierr /= 0) return
-	
-	      call find_cell(m_grid, nm, mm, im0, tm, ierr)
-          if (ierr /= 0) return
-
-          call find_cell(x_grid, nx, xx, ix0, tx, ierr)
-          if (ierr /= 0) return
-
-          call find_cell(a_grid, na, aa, ia0, ta, ierr)
-          if (ierr /= 0) return
-	
-	      wq = [1.0_dp - tq, tq]
-          wm = [1.0_dp - tm, tm]
-          wx = [1.0_dp - tx, tx]
-          wa = [1.0_dp - ta, ta]
-
-		  do dq = 0, 1
-             do dm = 0, 1
-                do dx = 0, 1
-                   do da = 0, 1
-                      val = val + wq(dq)*wm(dm)*wx(dx)*wa(da) * &
-                            fL2(iq0+dq, im0+dm, ix0+dx, ia0+da)
-                   end do
-                end do
-             end do
-          end do
-
-	   end subroutine get_fL2_value
-
-	   subroutine find_cell(grid, n, x, i0, t, ierr)
-	      integer, intent(in) :: n
-	      real(dp), intent(in) :: grid(n)
-	      real(dp), intent(in) :: x
-	      integer, intent(out) :: i0
-	      real(dp), intent(out) :: t
-	      integer, intent(out) :: ierr
-	
-	      integer :: i
-	
-	      ierr = 0
-	      i0 = -1
-	      t = 0.0_dp
-	
-	      if (x < grid(1) .or. x > grid(n)) then
-	         ierr = 1
-	         return
-	      end if
-	
-	      if (x == grid(n)) then
-	         i0 = n - 1
-	         t = 1.0_dp
-	         return
-	      end if
-	
-	      do i = 1, n - 1
-	         if (grid(i) <= x .and. x < grid(i+1)) then
-	            i0 = i
-	            t = (x - grid(i)) / (grid(i+1) - grid(i))
-	            return
-	         end if
-	      end do
-	
-	      ierr = 2
-	   end subroutine find_cell
-
-	   logical function strictly_increasing(arr)
-	      real(dp), intent(in) :: arr(:)
-	      integer :: i
-	
-	      strictly_increasing = .true.
-	      do i = 1, size(arr) - 1
-	         if (arr(i+1) <= arr(i)) then
-	            strictly_increasing = .false.
-	            return
-	         end if
-	      end do
-	   end function strictly_increasing
-
 	   
       subroutine my_tsync(id, sync_type, Ftid, qratio, m, r_phot, osep, t_sync, ierr)
          integer, intent(in) :: id
@@ -1371,9 +1168,6 @@
          type (binary_info), pointer :: b
          integer, intent(in) :: binary_id
          integer, intent(out) :: ierr
-		 integer :: wanted_table
-		 integer, save :: table = 0
-		 real(dp) :: fL2_now,q_now,m_now,logMdot_now,a_now,xl1,mu,r_circ
 		 real(dp) :: qratio, min_r, w, f, r_in, r_out, beta_am
 
          extras_binary_start_step = keep_going
@@ -1381,45 +1175,7 @@
          if (ierr /= 0) then ! failure in  binary_ptr
             return
          end if
-
-		 q_now = b% m(b% a_i)/b% m(b% d_i)
-	     xl1 = -0.0355d0 * log10_cr(q_now)**2 + 0.251d0 * abs(log10_cr(q_now)) + 0.5d0
-	     if (q_now>1) then
-	         xl1 = 1d0-xl1
-	     end if
-	     mu = q_now/(1d0 + q_now)
-	     r_circ = (1d0 - xL1)**4/mu * b% separation
-	     if (b% r(b% a_i) < r_circ) then
-            wanted_table = 1
-         else
-            wanted_table = 2
-         end if
-		 if (.not. fL2_loaded .or. table /= wanted_table) then
-		    if (fL2_loaded) call unload_fL2_table()
-		    if (wanted_table == 1) then
-			   call load_fL2_table('../fL2_table.dat', ierr)
-			   write(*,*) 'load_fL2_table'
-            else
-               call load_fL2_table('../fL2_table_50rl.dat', ierr)
-			   write(*,*) 'load_fL2_table_50rl'
-            end if
-			if (ierr /= 0) then
-			   write(*,*) 'ERROR loading fL2 table, ierr = ', ierr
-			   extras_binary_start_step = terminate
-			   return
-			end if
-
-			table = wanted_table
-         end if
-         fL2_now = 0d0
-		 if (fL2_loaded .and. abs(b% mtransfer_rate) > 0d0) then
-		   m_now=  b% m(b% a_i)/Msun
-           logMdot_now = log10_cr(abs(b% mtransfer_rate)/(Msun/secyer))
-           a_now = log10_cr(b% separation/Rsun)
-		   call get_fL2_value(q_now, m_now, logMdot_now, a_now, fL2_now, ierr, clamp_to_bounds=.true.)
-		 end if
-		 b% mass_transfer_delta = fL2_now
-
+		 
 		 qratio = b% m(b% a_i) / b% m(b% d_i)
          qratio = min(max(qratio,0.0667d0),15d0)
          min_r = 0.0425d0*b% separation*pow_cr(qratio+qratio*qratio,0.25d0)
@@ -1449,7 +1205,6 @@
       subroutine my_jdot_ml(binary_id, ierr)
          integer, intent(in) :: binary_id
          integer, intent(out) :: ierr
-         real(dp) :: q_now, xl2, mdot_edd, trap_rad, r_disk
          type (binary_info), pointer :: b
          ierr = 0
          call binary_ptr(binary_id, b, ierr)
@@ -1457,43 +1212,24 @@
             write(*,*) 'failed in binary_ptr'
             return
          end if
-         
-          q_now = b% m(b% a_i)/b% m(b% d_i)
-		  if (q_now<1) then
-		      xl2 = 0.0756d0*log10_cr(q_now)**2+0.424d0*log10_cr(q_now)+1.699d0
-		  else
-		      xl2 = 1d0-(0.0756d0*log10_cr(1.0d0/q_now)**2+0.424d0*log10_cr(1.0d0/q_now)+1.699d0)
-		  end if
-         !mass lost from vicinity of donor
          b% jdot_ml = (b% mdot_system_transfer(b% d_i) + b% mdot_system_wind(b% d_i))*&
              (b% m(b% a_i)/(b% m(b% a_i)+b% m(b% d_i))*b% separation)**2*2*pi/b% period *&
              sqrt(1 - b% eccentricity**2)
-         !mass lost from vicinity of accretor
-         b% jdot_ml = b% jdot_ml + (b% mdot_system_transfer(b% a_i) + b% mdot_system_wind(b% a_i))*&
+
+         b% jdot_ml = b% jdot_ml +  b% mdot_system_wind(b% a_i)*&
              (b% m(b% d_i)/(b% m(b% a_i)+b% m(b% d_i))*b% separation)**2*2*pi/b% period *&
              sqrt(1 - b% eccentricity**2)
-		 !mass lost from the disk for compact object accretor
-		 if (b% point_mass_i /= 0 .and. b% a_i == b% point_mass_i) then
-		     mdot_edd = 4d0*pi*b% s_donor% cgrav(1)*b% m(b% a_i) &
-                  /(clight*0.2d0*(1d0+b% s_donor% surface_h1))
-			 trap_rad = 0.5_dp*abs(b% mtransfer_rate) *(1-b% mass_transfer_delta) * acc_radius(b, b% m(b% a_i)) / mdot_edd
-			 b% jdot_ml = b% jdot_ml + b% mdot_system_transfer(b% a_i)*&
-                 0.5d0 * sqrt(standard_cgrav * b% m(b% a_i) * trap_rad)
-		 else
-		     if (b% r(b% a_i) > 0.75d0*b% rl(b% a_i)) then
-                 r_disk = b% rl(b% a_i)
-             else
-                 r_disk = 0.75d0*b% rl(b% a_i)
-             end if
-			 b% jdot_ml = b% jdot_ml + b% mdot_system_transfer(b% a_i) &
-                         *sqrt(b% s_accretor% cgrav(1) * b% m(b% a_i) *r_disk)
+		 if (b% r(b% a_i) < 0.75d0*b% rl(b% a_i)) then
+             b% jdot_ml = b% jdot_ml + b% mdot_system_transfer(b% a_i)*&
+				 ((b% m(b% d_i)/(b% m(b% a_i)+b% m(b% d_i))*b% separation)**2*2*pi/b% period *&
+                 sqrt(1 - b% eccentricity**2) + sqrt(b% s_accretor% cgrav(1) * b% m(b% a_i) *0.75d0*b% rl(b% a_i)))
+		 else 
+		     b% jdot_ml = b% jdot_ml + b% mdot_system_transfer(b% a_i)*&
+                 ((b% m(b% d_i)/(b% m(b% a_i)+b% m(b% d_i))*b% separation)**2*2*pi/b% period *&
+                 sqrt(1 - b% eccentricity**2) + sqrt(b% s_accretor% cgrav(1) * b% m(b% a_i) *b% rl(b% a_i)))
 		 end if
-         !mass lost from L2
-		 b% jdot_ml = b% jdot_ml + b% mdot_system_cct *&
-                 (((xl2-b% m(b% a_i)/(b% m(b% a_i)+b% m(b% d_i)))*b% separation)**2*2*pi/b% period *&
-             sqrt(1 - b% eccentricity**2)) 
-		 !write(*,*) 'ml', b% mass_transfer_delta
-                 
+         b% jdot_ml = b% jdot_ml + b% mdot_system_cct * b% mass_transfer_gamma * &
+             sqrt(b% s_donor% cgrav(1) * (b% m(1) + b% m(2)) * b% separation)
       end subroutine my_jdot_ml
 
 	  subroutine my_accreted_material_j(binary_id, ierr)
